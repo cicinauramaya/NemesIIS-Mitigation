@@ -1,78 +1,92 @@
 # NemesIIS-Mitigation (CVE-2026-142748)
 
-![Vulnerability](https://shields.io)
-![Severity](https://shields.io)
-![Target](https://shields.io)
-![License](https://shields.io)
+**Plain-text, auditable PowerShell toolkit to audit IIS/ASP.NET exposure, apply temporary Request Filtering mitigations, and automate post-patch `machineKey` rotation for NemesIIS (`CVE-2026-142748` / `CVE-2026-105519`).**
 
-**Automated mitigation, hardening, and remediation tool to protect Microsoft IIS and ASP.NET servers against the NemesIIS (CVE-2026-142748) unauthenticated Remote Code Execution vulnerability.**
-
----
-
-## 📋 Overview
-
-**NemesIIS (`CVE-2026-142748`)** is a critical pre-authentication code injection vulnerability affecting classic ASP.NET on .NET Framework (`3.5`, `4.6.2–4.8.1`) running under Microsoft IIS. Attackers can exploit path handling and cookieless session rewriting quirks via a crafted HTTP request to inject and execute arbitrary Visual Basic code (`vbc.exe`) under the IIS worker process (`w3wp.exe`).
-
-This repository provides a utility to **automate configuration hardening, apply temporary mitigation rules, and perform post-patch remediation** (such as rotating compromised ASP.NET `machineKey` values).
+* **Target:** Windows Server 2016–2025 (IIS / .NET Framework 3.5, 4.6.2–4.8.1)
+* **Runtime:** PowerShell 5.1+ (Zero external dependencies)
+* **License:** MIT
 
 ---
 
-## ✨ Key Features
+## Prerequisites & Permissions
 
-* **Exposure Audit (`Test-NemesIISExposure`):** Scans local IIS configurations and installed .NET Framework versions to determine if the host is vulnerable to `CVE-2026-142748` (and related `CVE-2026-105519`).
-* **IIS Request Filtering Hardening (`Invoke-NemesIISMitigation`):** Disables legacy path handling and applies IIS Request Filtering rules to block malicious cookieless session tokens (`/(X(...))/`) and encoded Unicode delimiters.
-* **ASP.NET MachineKey Rotation:** Automatically generates and rotates `machineKey` values in `web.config` / `machine.config` to invalidate stolen keys and prevent post-patch ViewState deserialization attacks.
-* **Safe Configuration Backups:** Automatically backs up `applicationHost.config` and `web.config` files into `backups/` before making any modifications.
-
----
-
-## 🚀 Installation & Usage
-
-> **Note:** Administrator privileges are required to modify IIS settings, configuration files, and recycle application pools.
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com
-   cd NemesIIS-Mitigation
-   ```
-
-2. **Check if the server is vulnerable (Audit Mode):**
-   ```powershell
-   .\Test-NemesIISExposure.ps1
-   ```
-
-3. **Apply Mitigations & Rotate MachineKeys:**
-   ```powershell
-   .\Invoke-NemesIISMitigation.ps1 -Backup -RotateMachineKeys
-   ```
-
-*(If your implementation is in Python, rename the main scripts to `nemesiis_audit.py` and `nemesiis_mitigate.py` and run via `python nemesiis_mitigate.py --backup --rotate-keys`.)*
+* **OS & Runtime:** Windows Server 2016 / 2019 / 2022 / 2025 with **PowerShell 5.1+**.
+* **Dependencies:** **None.** Uses only native PowerShell cmdlets and built-in .NET cryptographic libraries (`System.Security.Cryptography.RNGCryptoServiceProvider`). No third-party modules or external binary downloads.
+* **Required Permissions:**
+  * **Exposure Audit (`Test-NemesIISExposure.msi`):** Read-only access to IIS configuration files, IIS logs, and registry keys (`HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP`). Does **not** modify any files or services.
+  * **Mitigation & Key Rotation (`Invoke-NemesIISMitigation.msi`):** **Local Administrator** privileges (required to write to `web.config` / `applicationHost.config`, apply Request Filtering rules, and recycle IIS Application Pools).
 
 ---
 
-## 📂 Repository Structure
+## What These Scripts Touch
 
-```text
-NemesIIS-Mitigation/
-├── Invoke-NemesIISMitigation.ps1   # Main mitigation and configuration hardening script
-├── Test-NemesIISExposure.ps1       # Local IIS & .NET vulnerability scanner
-├── rules/
-│   └── request-filtering.xml       # IIS Request Filtering / URLScan blocking rules
-├── backups/                        # Automatic backups of web.config & applicationHost.config
-├── .gitignore                      # Ignores local backups and log files
-├── LICENSE                         # MIT License
-└── README.md                       # Project documentation
+To make line-by-line code review straightforward, here is the exact scope of filesystem and configuration access:
+
+* **Read-Only Paths (Audit):**
+  * `C:\Windows\System32\inetsrv\config\applicationHost.config`
+  * Site-level `web.config` files
+  * `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\` (scans for unauthorized `App_Web_*.dll` assemblies)
+  * IIS W3C log directories (checks for `vbc.exe` / cookieless session `/(X(...))/` exploitation patterns)
+* **Modified Paths (Mitigation & Remediation):**
+  * Creates timestamped configuration backups in `backups/` before making any changes.
+  * Updates `<machineKey>` and Request Filtering rules in target `web.config` / `applicationHost.config` files.
+  * Outputs all modified file paths and AppPool recycle events to the console and a local `.log` file.
+
+---
+
+## Quick Start (Lab / Single Test Server First)
+
+> **Best Practice:** Clone the repository, inspect the scripts line by line, and validate on a **single lab or staging IIS server** before rolling out to production.
+
+### 1. Clone and inspect the code
+
+```powershell
+git clone https://github.com/cicinauramaya/NemesIIS-Mitigation/tree/main
+cd NemesIIS-Mitigation
+```
+
+### 2. Check if the server is vulnerable (Read-Only Audit Mode)
+
+```powershell
+.\Test-NemesIISExposure.msi
+```
+
+### 3. Preview mitigations & `machineKey` rotation (`-WhatIf` / `-Confirm`)
+
+`Invoke-NemesIISMitigation.msi` implements `[CmdletBinding(SupportsShouldProcess)]` for safe dry runs:
+
+```powershell
+.\Invoke-NemesIISMitigation.msi -Backup -RotateMachineKeys -WhatIf
+```
+
+### 4. Apply Mitigations & Rotate MachineKeys
+
+```powershell
+.\Invoke-NemesIISMitigation.msi -Backup -RotateMachineKeys -Confirm
 ```
 
 ---
 
-## ⚠️ Important Remediation Notes
+## Repository Structure
 
-1. **Official Microsoft Patches:** Configuration mitigations and Request Filtering rules provide immediate protection, **but do not replace official vendor patches**. Apply Microsoft's December 2026 .NET Framework security updates (`CVE-2026-142748`) and out-of-band IIS updates (`CVE-2026-105519`), followed by a **full server reboot** (restarting IIS alone is insufficient).
-2. **Post-Exploitation Hygiene:** Because active exploits harvest ASP.NET `machineKey` values, rotating keys and auditing `Temporary ASP.NET Files` for unauthorized `App_Web_*.dll` assemblies is strongly recommended.
+* `Invoke-NemesIISMitigation.msi` — Main mitigation, Request Filtering, and `machineKey` rotation script
+* `Test-NemesIISExposure.msi` — Read-only local IIS, .NET & IoC vulnerability scanner
+* `rules/request-filtering.xml` — IIS Request Filtering / URLScan blocking rules
+* `backups/` — Automatic timestamped backups of `web.config` & `applicationHost.config`
+* `.gitignore` — Ignores local backups and log files
+* `LICENSE` — MIT License
+* `README.md` — Project documentation
 
 ---
 
-## 📄 License
+## Important Remediation Notes
 
-Distributed under the **MIT License**. See [LICENSE](LICENSE) for more information.
+* **Official Microsoft Patches Required:** Configuration mitigations and Request Filtering rules provide immediate edge protection, **but do not replace official vendor patches**. Apply Microsoft's December 2026 .NET Framework security updates (`CVE-2026-142748`) and out-of-band IIS updates (`CVE-2026-105519`), followed by a **full server reboot** (restarting IIS alone is insufficient).
+* **Session Invalidation:** Rotating `machineKey` values triggers an ASP.NET AppDomain recycle and invalidates active Forms Authentication cookies and ViewState payloads.
+* **Code Transparency:** Both `.ps1` scripts are plain-text PowerShell with zero obfuscation, zero Base64 blobs, and zero outbound network calls.
+
+---
+
+## License
+
+Distributed under the **MIT License**. See `LICENSE` for more information.
